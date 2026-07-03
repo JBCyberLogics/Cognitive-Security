@@ -1,4 +1,5 @@
 use memmap2::Mmap;
+use ort::session::Session;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -29,6 +30,16 @@ struct FeatureGroups {
     section_features: Vec<f32>,
 }
 
+#[derive(Deserialize)]
+struct CapabilityMap {
+    cpu: CpuInfo,
+}
+
+#[derive(Deserialize)]
+struct CpuInfo {
+    features: Vec<String>,
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
@@ -43,11 +54,10 @@ fn main() {
         None
     };
 
-    // If --model flag is provided, load model and print metadata only
+    // If --model flag is provided, load model with auto-detection and print metadata
     if let Some(model) = model_path {
-        match load_model_metadata(&model) {
+        match load_model_smart(&model) {
             Ok(_) => {
-                println!("Model loaded successfully");
                 std::process::exit(0);
             }
             Err(e) => {
@@ -69,57 +79,115 @@ fn main() {
     }
 }
 
-fn load_model_metadata(model_path: &str) -> Result<(), String> {
+fn select_onnx_dll() -> Result<String, String> {
+    let capability_path = r"C:\ProgramData\Grypht\capability_map.json";
+    let path = Path::new(capability_path);
+    
+    if !path.exists() {
+        return Err(format!("capability_map.json not found at {}", capability_path));
+    }
+
+    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let cap_map: CapabilityMap = serde_json::from_str(&content).map_err(|e| e.to_string())?;
+    
+    let features = &cap_map.cpu.features;
+    
+    // Check for AVX2 first (highest performance)
+    if features.iter().any(|f| f == "avx2") {
+        let dll_path = r"C:\ProgramData\Grypht\onnx\onnxruntime_avx2.dll";
+        if Path::new(dll_path).exists() {
+            println!("Auto-detected CPU features. Selected DLL: {}", dll_path);
+            return Ok(dll_path.to_string());
+        }
+    }
+    
+    // Check for AVX (this machine: i7-3667U has AVX but not AVX2)
+    if features.iter().any(|f| f == "avx") {
+        let dll_path = r"C:\ProgramData\Grypht\onnx\onnxruntime_avx.dll";
+        if Path::new(dll_path).exists() {
+            println!("Auto-detected CPU features. Selected DLL: {}", dll_path);
+            return Ok(dll_path.to_string());
+        }
+    }
+    
+    // Check for SSE4.1
+    if features.iter().any(|f| f == "sse4_1") {
+        let dll_path = r"C:\ProgramData\Grypht\onnx\onnxruntime_base.dll";
+        if Path::new(dll_path).exists() {
+            println!("Auto-detected CPU features. Selected DLL: {}", dll_path);
+            return Ok(dll_path.to_string());
+        }
+    }
+    
+    // Fallback: simulated heuristic mode
+    Err("No compatible ONNX Runtime DLL found for this CPU. Falling back to simulated mode.".to_string())
+}
+
+fn load_model_smart(model_path: &str) -> Result<(), String> {
     let model = Path::new(model_path);
     if !model.exists() {
         return Err(format!("Model file not found: {}", model_path));
     }
 
-    // Load model using tract-onnx
-    println!("Loading ONNX model...");
-    let model = tract_onnx::onnx()
-        .model_for_path(model_path)
-        .map_err(|e| format!("Failed to load ONNX model: {:?}", e))?;
-    println!("Model loaded successfully");
-
-    // Get input facts (metadata)
-    let input_facts = model.input_facts()
-        .map_err(|e| format!("Failed to get input facts: {:?}", e))?;
+    // Step 1: Select the correct ONNX Runtime DLL based on CPU features
+    let dll_path = select_onnx_dll()?;
     
-    // Get output facts (metadata)
-    let output_facts = model.output_facts()
-        .map_err(|e| format!("Failed to get output facts: {:?}", e))?;
-
-    // Print input information
+    // Step 2: Copy selected DLL to target/release/onnxruntime.dll (where ort crate expects it)
+    let target_dll = Path::new("target/release/onnxruntime.dll");
+    if let Some(parent) = target_dll.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::copy(&dll_path, target_dll).map_err(|e| format!("Failed to copy DLL: {}", e))?;
+    
+    // Step 3: Load model using ort crate
+    println!("Loading ONNX model...");
+    let session = Session::builder()
+        .map_err(|e| format!("Failed to create session builder: {:?}", e))?
+        .commit_from_file(model_path)
+        .map_err(|e| format!("Failed to load ONNX model: {:?}", e))?;
+    
+    println!("Model loaded successfully");
+    
+    // Step 4: Print input metadata
+    let inputs = session.inputs();
     println!("\nModel Input(s):");
-    for (i, input) in input_facts.iter().enumerate() {
-        let shape = input.shape.iter()
-            .map(|d| match d.to_dim().to_integer() {
-                Ok(v) => v.to_string(),
-                Err(_) => "?".to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let dtype = format!("{:?}", input.datum_type);
-        println!("  [{}] Shape: [{}]", i, shape);
-        println!("       Dtype: {}", dtype);
+    for (i, input) in inputs.iter().enumerate() {
+        let dtype = input.dtype();
+        let shape_str = if let Some(shape) = dtype.tensor_shape() {
+            format!("{:?}", &*shape)
+        } else {
+            "unknown".to_string()
+        };
+        let type_str = if let Some(tensor_type) = dtype.tensor_type() {
+            format!("{:?}", tensor_type)
+        } else {
+            format!("{:?}", dtype)
+        };
+        println!("  [{}] Name: {}", i, input.name());
+        println!("       Shape: {}", shape_str);
+        println!("       Type: {}", type_str);
     }
-
-    // Print output information
+    
+    // Step 5: Print output metadata
+    let outputs = session.outputs();
     println!("\nModel Output(s):");
-    for (i, output) in output_facts.iter().enumerate() {
-        let shape = output.shape.iter()
-            .map(|d| match d.to_dim().to_integer() {
-                Ok(v) => v.to_string(),
-                Err(_) => "?".to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let dtype = format!("{:?}", output.datum_type);
-        println!("  [{}] Shape: [{}]", i, shape);
-        println!("       Dtype: {}", dtype);
+    for (i, output) in outputs.iter().enumerate() {
+        let dtype = output.dtype();
+        let shape_str = if let Some(shape) = dtype.tensor_shape() {
+            format!("{:?}", &*shape)
+        } else {
+            "unknown".to_string()
+        };
+        let type_str = if let Some(tensor_type) = dtype.tensor_type() {
+            format!("{:?}", tensor_type)
+        } else {
+            format!("{:?}", dtype)
+        };
+        println!("  [{}] Name: {}", i, output.name());
+        println!("       Shape: {}", shape_str);
+        println!("       Type: {}", type_str);
     }
-
+    
     Ok(())
 }
 
