@@ -1,9 +1,11 @@
 use memmap2::Mmap;
 use ort::session::Session;
+use ort::init;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::path::Path;
+use std::sync::Once;
 
 const TOTAL_FEATURES: usize = 512;
 
@@ -139,7 +141,18 @@ fn load_model_smart(model_path: &str) -> Result<(), String> {
     }
     std::fs::copy(&dll_path, target_dll).map_err(|e| format!("Failed to copy DLL: {}", e))?;
     
-    // Step 3: Load model using ort crate
+    // Step 3: Set ORT_DYLIB_PATH environment variable for dynamic loading
+    std::env::set_var("ORT_DYLIB_PATH", "target/release/onnxruntime.dll");
+    
+    // Step 4: Initialize ONNX Runtime
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        if !init().commit() {
+            panic!("Failed to initialize ONNX Runtime");
+        }
+    });
+    
+    // Step 4: Load model using ort crate
     println!("Loading ONNX model...");
     let session = Session::builder()
         .map_err(|e| format!("Failed to create session builder: {:?}", e))?

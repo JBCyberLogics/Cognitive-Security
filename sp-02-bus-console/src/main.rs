@@ -233,6 +233,12 @@ fn process_command(
             Err(_) => "ERROR Invalid ID".to_string(),
         }
     }
+    // ECHO <message> - Echo back the message (plaintext)
+    else if message.starts_with("ECHO ") {
+        let echo_msg = message.trim_start_matches("ECHO ").trim();
+        info!("Echo: {}", echo_msg);
+        echo_msg.to_string()
+    }
     // QUIT - Close connection (plaintext)
     else if message == "QUIT" {
         info!("Client {} requested disconnect", session.endpoint_id);
