@@ -1,0 +1,1 @@
+c:\Users\Lady-Justice\OneDrive\Desktop\Grypht1\sp-03-driver\kernel_driver\target\x86_64-pc-windows-msvc\release\grypht_core.lib: c:\Users\Lady-Justice\OneDrive\Desktop\Grypht1\sp-03-driver\kernel_driver\src\lib.rs

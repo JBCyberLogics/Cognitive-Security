@@ -1,0 +1,16 @@
+$pipe = New-Object System.IO.Pipes.NamedPipeClientStream('.', 'grypht_bus_019f14e1-103f-7760-9504-2a59726989d2')
+$pipe.Connect(3000)
+$message = [System.Text.Encoding]::UTF8.GetBytes('hello')
+$length = [System.BitConverter]::GetBytes([uint32]$message.Length)
+[Array]::Reverse($length)
+$pipe.Write($length, 0, 4)
+$pipe.Write($message, 0, $message.Length)
+$pipe.Flush()
+$header = New-Object byte[] 4
+$pipe.Read($header, 0, 4)
+[Array]::Reverse($header)
+$responseLen = [System.BitConverter]::ToUInt32($header, 0)
+$response = New-Object byte[] $responseLen
+$pipe.Read($response, 0, $responseLen)
+Write-Host "Response:" ([System.Text.Encoding]::UTF8.GetString($response))
+$pipe.Close()

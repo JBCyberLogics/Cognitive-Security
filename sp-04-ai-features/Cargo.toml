@@ -1,0 +1,13 @@
+[package]
+name = "grypht_ai_features"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+memmap2 = "0.9"
+goblin = { version = "0.8", features = ["std", "pe32", "pe64"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tract-onnx = "0.21"
+ndarray = "0.16"
